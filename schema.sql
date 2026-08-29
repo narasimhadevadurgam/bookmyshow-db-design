@@ -7,13 +7,13 @@
 -- Design notes on normalization:
 --   1NF  : All columns hold atomic values, each table has a primary key,
 --          no repeating groups (e.g. no comma-separated show timings).
---   2NF  : No partial dependency. Composite-key tables (seat_booking) have
+--   2NF  : No partial dependency. The composite-key table (booking_seat) has
 --          every non-key column depend on the WHOLE key.
 --   3NF  : No transitive dependency. e.g. city name is not stored on theatre;
 --          theatre references city_id, and city holds its own attributes.
---   BCNF : Every determinant is a candidate key. Junction tables such as
---          screen_seat use the full natural key; there are no non-trivial
---          functional dependencies where the left side is not a key.
+--   BCNF : Every determinant is a candidate key. The junction table
+--          booking_seat uses the full natural key (show_id, seat_id); there are
+--          no non-trivial functional dependencies where the left side is not a key.
 -- ============================================================
 
 DROP DATABASE IF EXISTS bookmyshow;
