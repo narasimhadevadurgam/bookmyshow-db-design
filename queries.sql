@@ -66,6 +66,7 @@ PREPARE shows_stmt FROM '
         m.certification                   AS certification,
         CONCAT(m.language, '','', s.format) AS language_format,
         sc.screen_name                    AS screen,
+        s.show_date                       AS show_date,
         s.start_time                      AS start_time,
         s.end_time                        AS end_time,
         s.experience                      AS experience,

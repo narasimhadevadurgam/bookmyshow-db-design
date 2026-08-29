@@ -85,6 +85,13 @@ CREATE TABLE movie (
 -- BCNF: determinant (screen_id, show_date, start_time) is a
 -- candidate key -> enforced UNIQUE. movie_id, end_time, base_price
 -- all depend on the whole show identity.
+--
+-- Known limitation: end_time is a bare TIME. For a show that crosses
+-- midnight (e.g. 22:30 -> 00:55) end_time < start_time, so it represents
+-- the next calendar day. The P2 listing query does not do end-time math,
+-- but any future "is the show still running at time X" / duration logic
+-- should derive end from start_time + movie.duration_minutes, or store an
+-- end_datetime, rather than subtracting the two TIME values.
 -- ------------------------------------------------------------
 CREATE TABLE `show` (
     show_id       INT AUTO_INCREMENT PRIMARY KEY,
@@ -92,10 +99,15 @@ CREATE TABLE `show` (
     movie_id      INT NOT NULL,
     show_date     DATE NOT NULL,
     start_time    TIME NOT NULL,
-    end_time      TIME NOT NULL,
-    format        VARCHAR(10)  NOT NULL,   -- '2D', '3D', 'IMAX 3D'  (UI: 'Telugu,2D')
-    experience    VARCHAR(50)  NOT NULL,   -- '4K Dolby 7.1', '4K ATMOS', 'Playhouse 4K'
-    subtitle_lang VARCHAR(30)  NULL,       -- '[ENG]' subtitle tag; NULL if none
+    end_time      TIME NOT NULL,           -- next-day if < start_time (see note above)
+    -- format     = the projection dimension shown next to the language,
+    --              e.g. '2D', '3D', 'IMAX 3D'  (UI renders 'Telugu,2D').
+    -- experience = the audio/hall experience tag under each timing,
+    --              e.g. '4K Dolby 7.1', '4K ATMOS', 'Playhouse 4K'.
+    -- These are separate axes: a '3D' format can pair with any experience.
+    format        VARCHAR(10)  NOT NULL,
+    experience    VARCHAR(50)  NOT NULL,
+    subtitle_lang VARCHAR(30)  NULL,       -- subtitle language (UI tag '[ENG]'); NULL if none
     base_price    DECIMAL(8,2) NOT NULL,
     CONSTRAINT fk_show_screen
         FOREIGN KEY (screen_id) REFERENCES screen (screen_id),
@@ -165,6 +177,12 @@ CREATE TABLE booking (
 -- booking (booking_id -> show_id). That is a deliberate, controlled
 -- denormalization so the "one seat per show" rule can be enforced by a
 -- single-table PRIMARY KEY. See DESIGN.md (BCNF section) for the tradeoff.
+--
+-- Known limitation: this schema does not declaratively enforce that the
+-- booked seat belongs to the show's screen (seat.screen_id = show.screen_id).
+-- MySQL cannot express that cross-table CHECK without a trigger. Application
+-- logic (or a BEFORE INSERT trigger) must guarantee it; the sample data is
+-- kept consistent by hand.
 -- ------------------------------------------------------------
 CREATE TABLE booking_seat (
     booking_id   INT NOT NULL,
