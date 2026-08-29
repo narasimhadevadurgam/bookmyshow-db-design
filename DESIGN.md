@@ -140,6 +140,29 @@ customer 1 ────< booking 1 ────< booking_seat >──── 1 se
   removes the transitive dependency `theatre_id -> city_id -> city_name`.
 - Similarly, `theatre_name` is not duplicated on `screen` or `show`; those tables
   reach it through foreign keys.
+- **Deliberate exception:** `screen.total_capacity` is a cached/advertised figure,
+  not `COUNT(seat)` for that screen. It is intentionally denormalized so the
+  advertised capacity is known even before the seat map is fully populated, and it
+  may legitimately differ from the number of `seat` rows. This is a conscious
+  performance/UX tradeoff, not an oversight.
+
+### Referential actions (ON DELETE)
+
+FK delete behavior is set explicitly rather than left implicit:
+
+| Foreign key | ON DELETE | Rationale |
+|-------------|-----------|-----------|
+| theatre -> city | RESTRICT | Don't orphan theatres |
+| screen -> theatre | CASCADE | Removing a theatre removes its screens |
+| seat -> screen | CASCADE | Removing a screen removes its seat map |
+| show -> screen / movie | RESTRICT | Can't delete a screen/movie with scheduled shows |
+| booking -> customer / show | RESTRICT | Preserve booking history |
+| booking_seat -> booking | CASCADE | Deleting a booking releases its seats |
+| booking_seat -> seat | RESTRICT | A reserved seat can't be deleted |
+
+Closed-value columns use `ENUM` (`movie.certification`, `seat.seat_type`,
+`booking.status`) and monetary/duration columns carry `CHECK (... >= 0)` guards to
+reject bad data at the database layer.
 
 ### BCNF - Boyce-Codd Normal Form
 - For every non-trivial functional dependency `X -> Y`, **X is a candidate key**.

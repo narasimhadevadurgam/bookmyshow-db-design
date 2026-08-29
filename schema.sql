@@ -42,8 +42,10 @@ CREATE TABLE theatre (
     name         VARCHAR(150) NOT NULL,
     address      VARCHAR(255) NOT NULL,
     city_id      INT NOT NULL,
+    -- RESTRICT: a city with theatres cannot be deleted out from under them.
     CONSTRAINT fk_theatre_city
         FOREIGN KEY (city_id) REFERENCES city (city_id)
+        ON DELETE RESTRICT
 ) ENGINE=InnoDB;
 
 -- ------------------------------------------------------------
@@ -54,9 +56,14 @@ CREATE TABLE screen (
     screen_id      INT AUTO_INCREMENT PRIMARY KEY,
     theatre_id     INT NOT NULL,
     screen_name    VARCHAR(50) NOT NULL,      -- e.g. 'Screen 1', 'IMAX'
+    -- total_capacity is an advertised/cached figure, NOT derived from COUNT(seat).
+    -- It is intentionally denormalized so the seat map can be populated lazily
+    -- while the marketing capacity is still known. It may legitimately differ
+    -- from the number of rows in `seat` for a screen.
     total_capacity INT NOT NULL,
     CONSTRAINT fk_screen_theatre
-        FOREIGN KEY (theatre_id) REFERENCES theatre (theatre_id),
+        FOREIGN KEY (theatre_id) REFERENCES theatre (theatre_id)
+        ON DELETE CASCADE,
     UNIQUE KEY uq_screen_per_theatre (theatre_id, screen_name)
 ) ENGINE=InnoDB;
 
@@ -68,8 +75,10 @@ CREATE TABLE movie (
     title            VARCHAR(200) NOT NULL,
     language         VARCHAR(50)  NOT NULL,   -- e.g. 'Telugu', 'Hindi', 'English'
     duration_minutes INT          NOT NULL,
-    certification    VARCHAR(10)  NOT NULL,   -- e.g. 'U', 'UA', 'A'  (shown as '(UA)')
-    release_date     DATE         NOT NULL
+    -- certification is a closed set -> ENUM prevents typos. Shown as '(UA)' in UI.
+    certification    ENUM('U', 'UA', 'A', 'S') NOT NULL,
+    release_date     DATE         NOT NULL,
+    CONSTRAINT chk_movie_duration CHECK (duration_minutes > 0)
 ) ENGINE=InnoDB;
 
 -- ------------------------------------------------------------
@@ -109,11 +118,15 @@ CREATE TABLE `show` (
     experience    VARCHAR(50)  NOT NULL,
     subtitle_lang VARCHAR(30)  NULL,       -- subtitle language (UI tag '[ENG]'); NULL if none
     base_price    DECIMAL(8,2) NOT NULL,
+    -- RESTRICT: cannot drop a screen/movie that still has scheduled shows.
     CONSTRAINT fk_show_screen
-        FOREIGN KEY (screen_id) REFERENCES screen (screen_id),
+        FOREIGN KEY (screen_id) REFERENCES screen (screen_id)
+        ON DELETE RESTRICT,
     CONSTRAINT fk_show_movie
-        FOREIGN KEY (movie_id)  REFERENCES movie (movie_id),
-    UNIQUE KEY uq_show_slot (screen_id, show_date, start_time)
+        FOREIGN KEY (movie_id)  REFERENCES movie (movie_id)
+        ON DELETE RESTRICT,
+    UNIQUE KEY uq_show_slot (screen_id, show_date, start_time),
+    CONSTRAINT chk_show_price CHECK (base_price >= 0)
 ) ENGINE=InnoDB;
 
 -- ------------------------------------------------------------
@@ -125,9 +138,11 @@ CREATE TABLE seat (
     screen_id    INT NOT NULL,
     seat_row     VARCHAR(5)  NOT NULL,       -- e.g. 'A', 'B'
     seat_number  INT         NOT NULL,       -- e.g. 1, 2, 3
-    seat_type    VARCHAR(20) NOT NULL,       -- e.g. 'REGULAR', 'PREMIUM', 'RECLINER'
+    seat_type    ENUM('REGULAR', 'PREMIUM', 'RECLINER') NOT NULL,
+    -- CASCADE: removing a screen removes its seat map.
     CONSTRAINT fk_seat_screen
-        FOREIGN KEY (screen_id) REFERENCES screen (screen_id),
+        FOREIGN KEY (screen_id) REFERENCES screen (screen_id)
+        ON DELETE CASCADE,
     UNIQUE KEY uq_seat_in_screen (screen_id, seat_row, seat_number)
 ) ENGINE=InnoDB;
 
@@ -151,14 +166,19 @@ CREATE TABLE booking (
     show_id      INT NOT NULL,
     booking_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     total_amount DECIMAL(10,2) NOT NULL,
-    status       VARCHAR(20) NOT NULL DEFAULT 'CONFIRMED', -- CONFIRMED / CANCELLED
+    -- status is a closed set -> ENUM prevents typos like 'CONFIREMD'.
+    status       ENUM('CONFIRMED', 'CANCELLED') NOT NULL DEFAULT 'CONFIRMED',
+    -- RESTRICT: keep booking history even if a customer/show is targeted for delete.
     CONSTRAINT fk_booking_customer
-        FOREIGN KEY (customer_id) REFERENCES customer (customer_id),
+        FOREIGN KEY (customer_id) REFERENCES customer (customer_id)
+        ON DELETE RESTRICT,
     CONSTRAINT fk_booking_show
-        FOREIGN KEY (show_id) REFERENCES `show` (show_id),
+        FOREIGN KEY (show_id) REFERENCES `show` (show_id)
+        ON DELETE RESTRICT,
     -- Candidate key referenced by booking_seat so a seat row's show is
     -- guaranteed to match the booking's show (see booking_seat below).
-    UNIQUE KEY uq_booking_id_show (booking_id, show_id)
+    UNIQUE KEY uq_booking_id_show (booking_id, show_id),
+    CONSTRAINT chk_booking_amount CHECK (total_amount >= 0)
 ) ENGINE=InnoDB;
 
 -- ------------------------------------------------------------
@@ -190,10 +210,15 @@ CREATE TABLE booking_seat (
     seat_id      INT NOT NULL,
     price        DECIMAL(8,2) NOT NULL,
     PRIMARY KEY (show_id, seat_id),          -- one seat sold once per show
+    -- CASCADE: deleting a booking releases (deletes) its seat reservations.
     CONSTRAINT fk_bseat_booking
-        FOREIGN KEY (booking_id, show_id) REFERENCES booking (booking_id, show_id),
+        FOREIGN KEY (booking_id, show_id) REFERENCES booking (booking_id, show_id)
+        ON DELETE CASCADE,
+    -- RESTRICT: a seat that is part of a reservation cannot be deleted.
     CONSTRAINT fk_bseat_seat
         FOREIGN KEY (seat_id) REFERENCES seat (seat_id)
+        ON DELETE RESTRICT,
+    CONSTRAINT chk_bseat_price CHECK (price >= 0)
 ) ENGINE=InnoDB;
 
 -- ============================================================
