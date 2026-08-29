@@ -160,9 +160,17 @@ FK delete behavior is set explicitly rather than left implicit:
 | booking_seat -> booking | CASCADE | Deleting a booking releases its seats |
 | booking_seat -> seat | RESTRICT | A reserved seat can't be deleted |
 
-Closed-value columns use `ENUM` (`movie.certification`, `seat.seat_type`,
-`booking.status`) and monetary/duration columns carry `CHECK (... >= 0)` guards to
-reject bad data at the database layer.
+Closed-value columns use `ENUM` and monetary/duration columns carry
+`CHECK (... >= 0)` guards to reject bad data at the database layer:
+
+| Column | Allowed values |
+|--------|----------------|
+| `movie.certification` | `U`, `UA`, `A`, `S` (CBFC ratings) |
+| `seat.seat_type` | `REGULAR`, `PREMIUM`, `RECLINER` |
+| `booking.status` | `CONFIRMED`, `CANCELLED` |
+
+`CHECK` guards: `duration_minutes > 0` (a 0-minute movie is impossible) and
+`base_price / total_amount / price >= 0` (a free show may legitimately cost 0).
 
 ### BCNF - Boyce-Codd Normal Form
 - For every non-trivial functional dependency `X -> Y`, **X is a candidate key**.

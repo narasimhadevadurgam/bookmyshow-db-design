@@ -76,6 +76,8 @@ CREATE TABLE movie (
     language         VARCHAR(50)  NOT NULL,   -- e.g. 'Telugu', 'Hindi', 'English'
     duration_minutes INT          NOT NULL,
     -- certification is a closed set -> ENUM prevents typos. Shown as '(UA)' in UI.
+    -- CBFC ratings: U (universal), UA (parental guidance), A (adults only),
+    -- S (restricted to a specialised audience).
     certification    ENUM('U', 'UA', 'A', 'S') NOT NULL,
     release_date     DATE         NOT NULL,
     CONSTRAINT chk_movie_duration CHECK (duration_minutes > 0)
