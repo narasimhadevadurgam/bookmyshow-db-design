@@ -1,0 +1,240 @@
+-- ============================================================
+-- BookMyShow - Schema Definition (P1)
+-- ============================================================
+-- Target: MySQL 8.0+
+-- Normalization: 1NF, 2NF, 3NF, BCNF compliant
+--
+-- Design notes on normalization:
+--   1NF  : All columns hold atomic values, each table has a primary key,
+--          no repeating groups (e.g. no comma-separated show timings).
+--   2NF  : No partial dependency. Composite-key tables (seat_booking) have
+--          every non-key column depend on the WHOLE key.
+--   3NF  : No transitive dependency. e.g. city name is not stored on theatre;
+--          theatre references city_id, and city holds its own attributes.
+--   BCNF : Every determinant is a candidate key. Junction tables such as
+--          screen_seat use the full natural key; there are no non-trivial
+--          functional dependencies where the left side is not a key.
+-- ============================================================
+
+DROP DATABASE IF EXISTS bookmyshow;
+CREATE DATABASE bookmyshow;
+USE bookmyshow;
+
+-- ------------------------------------------------------------
+-- City : a city in which theatres operate
+-- ------------------------------------------------------------
+CREATE TABLE city (
+    city_id      INT AUTO_INCREMENT PRIMARY KEY,
+    name         VARCHAR(100) NOT NULL,
+    state        VARCHAR(100) NOT NULL,
+    UNIQUE KEY uq_city_name_state (name, state)
+) ENGINE=InnoDB;
+
+-- ------------------------------------------------------------
+-- Theatre : a physical multiplex located in a city
+-- ------------------------------------------------------------
+CREATE TABLE theatre (
+    theatre_id   INT AUTO_INCREMENT PRIMARY KEY,
+    name         VARCHAR(150) NOT NULL,
+    address      VARCHAR(255) NOT NULL,
+    city_id      INT NOT NULL,
+    CONSTRAINT fk_theatre_city
+        FOREIGN KEY (city_id) REFERENCES city (city_id)
+) ENGINE=InnoDB;
+
+-- ------------------------------------------------------------
+-- Screen : an auditorium inside a theatre (Screen 1, Screen 2, ...)
+-- A theatre has many screens; a screen belongs to exactly one theatre.
+-- ------------------------------------------------------------
+CREATE TABLE screen (
+    screen_id      INT AUTO_INCREMENT PRIMARY KEY,
+    theatre_id     INT NOT NULL,
+    screen_name    VARCHAR(50) NOT NULL,      -- e.g. 'Screen 1', 'IMAX'
+    total_capacity INT NOT NULL,
+    CONSTRAINT fk_screen_theatre
+        FOREIGN KEY (theatre_id) REFERENCES theatre (theatre_id),
+    UNIQUE KEY uq_screen_per_theatre (theatre_id, screen_name)
+) ENGINE=InnoDB;
+
+-- ------------------------------------------------------------
+-- Movie : a film that can be scheduled for shows
+-- ------------------------------------------------------------
+CREATE TABLE movie (
+    movie_id         INT AUTO_INCREMENT PRIMARY KEY,
+    title            VARCHAR(200) NOT NULL,
+    language         VARCHAR(50)  NOT NULL,   -- e.g. 'Telugu', 'Hindi', 'English'
+    duration_minutes INT          NOT NULL,
+    certification    VARCHAR(10)  NOT NULL,   -- e.g. 'U', 'UA', 'A'  (shown as '(UA)')
+    release_date     DATE         NOT NULL
+) ENGINE=InnoDB;
+
+-- ------------------------------------------------------------
+-- Show : a scheduled screening of a movie in a screen at a
+--        specific date and start time.
+--
+-- The natural business identity of a show is
+--   (screen_id, show_date, start_time)
+-- because a single screen cannot run two shows at the same
+-- date+time. We enforce that with a UNIQUE constraint while
+-- keeping a surrogate PK for easy referencing.
+--
+-- BCNF: determinant (screen_id, show_date, start_time) is a
+-- candidate key -> enforced UNIQUE. movie_id, end_time, base_price
+-- all depend on the whole show identity.
+-- ------------------------------------------------------------
+CREATE TABLE `show` (
+    show_id       INT AUTO_INCREMENT PRIMARY KEY,
+    screen_id     INT NOT NULL,
+    movie_id      INT NOT NULL,
+    show_date     DATE NOT NULL,
+    start_time    TIME NOT NULL,
+    end_time      TIME NOT NULL,
+    format        VARCHAR(10)  NOT NULL,   -- '2D', '3D', 'IMAX 3D'  (UI: 'Telugu,2D')
+    experience    VARCHAR(50)  NOT NULL,   -- '4K Dolby 7.1', '4K ATMOS', 'Playhouse 4K'
+    subtitle_lang VARCHAR(30)  NULL,       -- '[ENG]' subtitle tag; NULL if none
+    base_price    DECIMAL(8,2) NOT NULL,
+    CONSTRAINT fk_show_screen
+        FOREIGN KEY (screen_id) REFERENCES screen (screen_id),
+    CONSTRAINT fk_show_movie
+        FOREIGN KEY (movie_id)  REFERENCES movie (movie_id),
+    UNIQUE KEY uq_show_slot (screen_id, show_date, start_time)
+) ENGINE=InnoDB;
+
+-- ------------------------------------------------------------
+-- Seat : a physical seat inside a screen (row + number)
+-- Belongs to exactly one screen.
+-- ------------------------------------------------------------
+CREATE TABLE seat (
+    seat_id      INT AUTO_INCREMENT PRIMARY KEY,
+    screen_id    INT NOT NULL,
+    seat_row     VARCHAR(5)  NOT NULL,       -- e.g. 'A', 'B'
+    seat_number  INT         NOT NULL,       -- e.g. 1, 2, 3
+    seat_type    VARCHAR(20) NOT NULL,       -- e.g. 'REGULAR', 'PREMIUM', 'RECLINER'
+    CONSTRAINT fk_seat_screen
+        FOREIGN KEY (screen_id) REFERENCES screen (screen_id),
+    UNIQUE KEY uq_seat_in_screen (screen_id, seat_row, seat_number)
+) ENGINE=InnoDB;
+
+-- ------------------------------------------------------------
+-- Customer : a registered user who books tickets
+-- ------------------------------------------------------------
+CREATE TABLE customer (
+    customer_id  INT AUTO_INCREMENT PRIMARY KEY,
+    name         VARCHAR(150) NOT NULL,
+    email        VARCHAR(150) NOT NULL,
+    phone        VARCHAR(20)  NOT NULL,
+    UNIQUE KEY uq_customer_email (email)
+) ENGINE=InnoDB;
+
+-- ------------------------------------------------------------
+-- Booking : a booking transaction made by a customer for a show
+-- ------------------------------------------------------------
+CREATE TABLE booking (
+    booking_id   INT AUTO_INCREMENT PRIMARY KEY,
+    customer_id  INT NOT NULL,
+    show_id      INT NOT NULL,
+    booking_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    total_amount DECIMAL(10,2) NOT NULL,
+    status       VARCHAR(20) NOT NULL DEFAULT 'CONFIRMED', -- CONFIRMED / CANCELLED
+    CONSTRAINT fk_booking_customer
+        FOREIGN KEY (customer_id) REFERENCES customer (customer_id),
+    CONSTRAINT fk_booking_show
+        FOREIGN KEY (show_id) REFERENCES `show` (show_id)
+) ENGINE=InnoDB;
+
+-- ------------------------------------------------------------
+-- Booking_Seat : which seats were reserved in a booking.
+-- Junction table between booking and seat, scoped to a show.
+--
+-- A given seat can be sold only once per show. The natural key
+-- (show_id, seat_id) enforces that. This is the BCNF-clean way to
+-- model the many-to-many "a booking has many seats / a seat can be
+-- in many (different) bookings over time".
+-- ------------------------------------------------------------
+CREATE TABLE booking_seat (
+    booking_id   INT NOT NULL,
+    show_id      INT NOT NULL,
+    seat_id      INT NOT NULL,
+    price        DECIMAL(8,2) NOT NULL,
+    PRIMARY KEY (show_id, seat_id),          -- one seat sold once per show
+    CONSTRAINT fk_bseat_booking
+        FOREIGN KEY (booking_id) REFERENCES booking (booking_id),
+    CONSTRAINT fk_bseat_show
+        FOREIGN KEY (show_id) REFERENCES `show` (show_id),
+    CONSTRAINT fk_bseat_seat
+        FOREIGN KEY (seat_id) REFERENCES seat (seat_id)
+) ENGINE=InnoDB;
+
+-- ============================================================
+-- Sample Data
+-- ============================================================
+
+-- Cities
+INSERT INTO city (name, state) VALUES
+    ('Hyderabad', 'Telangana'),      -- city_id = 1
+    ('Bengaluru', 'Karnataka');      -- city_id = 2
+
+-- Theatres
+INSERT INTO theatre (name, address, city_id) VALUES
+    ('PVR: Nexus Mall',   'Kukatpally, Hyderabad',     1),  -- theatre_id = 1
+    ('INOX: GVK One',     'Banjara Hills, Hyderabad',  1),  -- theatre_id = 2
+    ('PVR: Forum Mall',   'Koramangala, Bengaluru',    2);  -- theatre_id = 3
+
+-- Screens
+INSERT INTO screen (theatre_id, screen_name, total_capacity) VALUES
+    (1, 'Screen 1', 150),   -- screen_id = 1  (PVR Nexus)
+    (1, 'Screen 2', 120),   -- screen_id = 2  (PVR Nexus)
+    (1, 'IMAX',     200),   -- screen_id = 3  (PVR Nexus)
+    (2, 'Screen 1', 180),   -- screen_id = 4  (INOX GVK)
+    (3, 'Screen 1', 160);   -- screen_id = 5  (PVR Forum)
+
+-- Movies (titles/languages mirror the BookMyShow reference screenshot)
+INSERT INTO movie (title, language, duration_minutes, certification, release_date) VALUES
+    ('Dasara',                        'Telugu',  156, 'UA', '2023-03-30'),  -- movie_id = 1
+    ('Kisi Ka Bhai Kisi Ki Jaan',     'Hindi',   145, 'UA', '2023-04-21'),  -- movie_id = 2
+    ('Tu Jhoothi Main Makkaar',       'Hindi',   152, 'UA', '2023-03-08'),  -- movie_id = 3
+    ('Avatar: The Way of Water',      'English', 192, 'UA', '2022-12-16');  -- movie_id = 4
+
+-- Shows
+-- Multiple shows on 2026-09-01 at PVR: Nexus Mall (theatre_id = 1)
+INSERT INTO `show`
+    (screen_id, movie_id, show_date, start_time, end_time, format, experience, subtitle_lang, base_price) VALUES
+    -- Dasara (Telugu, 2D) -> single show
+    (1, 1, '2026-09-01', '12:15:00', '14:51:00', '2D', '4K Dolby 7.1',  NULL,  200.00),  -- show_id = 1
+    -- Kisi Ka Bhai Kisi Ki Jaan (Hindi, 2D) -> five shows across screens
+    (2, 2, '2026-09-01', '13:00:00', '15:25:00', '2D', '4K ATMOS',      NULL,  220.00),  -- show_id = 2  01:00 PM
+    (2, 2, '2026-09-01', '16:10:00', '18:35:00', '2D', '4K ATMOS',      NULL,  240.00),  -- show_id = 3  04:10 PM
+    (2, 2, '2026-09-01', '18:20:00', '20:45:00', '2D', '4K Dolby 7.1',  NULL,  260.00),  -- show_id = 4  06:20 PM
+    (3, 2, '2026-09-01', '19:20:00', '21:45:00', '2D', '4K ATMOS',      NULL,  260.00),  -- show_id = 5  07:20 PM
+    (3, 2, '2026-09-01', '22:30:00', '00:55:00', '2D', '4K ATMOS',      NULL,  280.00),  -- show_id = 6  10:30 PM
+    -- Tu Jhoothi Main Makkaar (Hindi, 2D) -> single show
+    (1, 3, '2026-09-01', '13:15:00', '15:47:00', '2D', 'Dolby 7.1',     NULL,  210.00),  -- show_id = 7  01:15 PM
+    -- Avatar: The Way of Water (English, 3D) -> single show with ENG subtitles
+    (3, 4, '2026-09-01', '13:20:00', '16:32:00', '3D', 'Playhouse 4K',  'ENG', 350.00),  -- show_id = 8  01:20 PM
+    -- A show on a DIFFERENT date (excluded by date filter in P2)
+    (1, 1, '2026-09-02', '20:00:00', '22:36:00', '2D', '4K Dolby 7.1',  NULL,  200.00),  -- show_id = 9
+    -- A show at a DIFFERENT theatre, same date (excluded by theatre filter in P2)
+    (4, 4, '2026-09-01', '15:00:00', '18:12:00', '3D', 'IMAX 3D',       'ENG', 400.00);  -- show_id = 10
+
+-- Seats (a small sample for screen_id = 1)
+INSERT INTO seat (screen_id, seat_row, seat_number, seat_type) VALUES
+    (1, 'A', 1, 'REGULAR'),   -- seat_id = 1
+    (1, 'A', 2, 'REGULAR'),   -- seat_id = 2
+    (1, 'A', 3, 'PREMIUM'),   -- seat_id = 3
+    (1, 'B', 1, 'PREMIUM');   -- seat_id = 4
+
+-- Customers
+INSERT INTO customer (name, email, phone) VALUES
+    ('Ravi Kumar',  'ravi@example.com',  '9000000001'),  -- customer_id = 1
+    ('Priya Nair',  'priya@example.com', '9000000002');  -- customer_id = 2
+
+-- Bookings (both for shows on screen_id = 1, so the seats below belong to that screen)
+INSERT INTO booking (customer_id, show_id, booking_time, total_amount, status) VALUES
+    (1, 1, '2026-08-30 09:15:00', 400.00, 'CONFIRMED'),  -- booking_id = 1  (Dasara 12:15 PM)
+    (2, 7, '2026-08-30 10:05:00', 210.00, 'CONFIRMED');  -- booking_id = 2  (Tu Jhoothi 01:15 PM)
+
+-- Booking seats (seat_id 1-4 all belong to screen_id = 1)
+INSERT INTO booking_seat (booking_id, show_id, seat_id, price) VALUES
+    (1, 1, 1, 200.00),   -- Ravi  -> Dasara 12:15   -> seat A1
+    (1, 1, 2, 200.00),   -- Ravi  -> Dasara 12:15   -> seat A2
+    (2, 7, 1, 210.00);   -- Priya -> Tu Jhoothi 1:15 -> seat A1 (same seat, different show: allowed)
