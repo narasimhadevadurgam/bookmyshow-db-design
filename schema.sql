@@ -11,9 +11,13 @@
 --          every non-key column depend on the WHOLE key.
 --   3NF  : No transitive dependency. e.g. city name is not stored on theatre;
 --          theatre references city_id, and city holds its own attributes.
---   BCNF : Every determinant is a candidate key. The junction table
---          booking_seat uses the full natural key (show_id, seat_id); there are
---          no non-trivial functional dependencies where the left side is not a key.
+--   BCNF : Every base table's determinants are candidate keys, so all tables
+--          are in BCNF EXCEPT booking_seat, which is intentionally kept at a
+--          controlled denormalization: it duplicates show_id (booking_id ->
+--          show_id, where booking_id is not a candidate key of booking_seat) so
+--          that PRIMARY KEY (show_id, seat_id) can enforce "one seat per show".
+--          The duplicate cannot drift because booking_seat references booking via
+--          the composite FK (booking_id, show_id). See DESIGN.md for the tradeoff.
 -- ============================================================
 
 DROP DATABASE IF EXISTS bookmyshow;
