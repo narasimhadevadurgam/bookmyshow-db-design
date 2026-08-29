@@ -55,6 +55,10 @@ ORDER BY m.title, s.start_time;
 SET @in_theatre_id = 1;
 SET @in_show_date  = '2026-09-01';
 
+-- Note on quoting below: the whole statement is a single-quoted string, so an
+-- embedded single quote is written as two single quotes (''). Therefore the
+-- literal comma passed to CONCAT appears as '','' -> which is the escaped
+-- form of ','  (open-quote, comma, close-quote).
 PREPARE shows_stmt FROM '
     SELECT
         t.name                            AS theatre_name,

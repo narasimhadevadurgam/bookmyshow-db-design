@@ -6,8 +6,11 @@ with their show timings.
 
 ### Mapping the UI screenshot to the schema
 
-The reference screen (theatre "PVR: Nexus", date strip TUE 25 APR ... TUE 23 MAY)
-lists per movie:
+The reference screen (theatre "PVR: Nexus", with a strip of the next 7 dates)
+lists per movie. (The screenshot shows dates like `TUE 25 APR`; the sample data in
+`schema.sql` uses `2026-09-01` as the chosen date. The specific calendar values are
+illustrative - what matters is the structure: a date strip driven by distinct
+`show.show_date` values.)
 
 | UI element | Example in screenshot | Stored as |
 |------------|-----------------------|-----------|
@@ -146,10 +149,33 @@ customer 1 ────< booking 1 ────< booking_seat >──── 1 se
   show identity. The surrogate `show_id` is just a convenient stand-in key.
 - `seat`: `(screen_id, seat_row, seat_number)` is UNIQUE (a candidate key); it
   determines `seat_type`.
-- `booking_seat`: PK `(show_id, seat_id)` is the only determinant - it enforces
-  "a seat is sold at most once per show" and is a candidate key.
+- `booking_seat`: PK `(show_id, seat_id)` enforces "a seat is sold at most once
+  per show" and is a candidate key.
 - `city`: `(name, state)` is UNIQUE; `customer`: `email` is UNIQUE.
-- No table has a determinant that is not a key, so the schema satisfies BCNF.
+- Every other base table (`city`, `theatre`, `screen`, `movie`, `seat`, `customer`,
+  `booking`) has all its determinants as candidate keys, so those tables are in BCNF.
+
+#### Honest tradeoff in `booking_seat`
+
+`booking_seat` stores `show_id` even though a booking already knows its show
+(`booking.booking_id -> booking.show_id`). Within `booking_seat` this creates the
+dependency `booking_id -> show_id` where `booking_id` alone is **not** a candidate
+key of that table - a strict BCNF wrinkle.
+
+This is a **deliberate, controlled denormalization**, made for two concrete reasons:
+
+1. It lets the "one seat sold once per show" rule be enforced by a single
+   `PRIMARY KEY (show_id, seat_id)` - the cleanest possible integrity guarantee.
+2. The redundant `show_id` is not left free to drift: `booking_seat` references
+   `booking` through the **composite** foreign key `(booking_id, show_id)`
+   (backed by `UNIQUE (booking_id, show_id)` on `booking`). So the duplicated
+   `show_id` is forced to equal the parent booking's `show_id` - the anomaly BCNF
+   normally protects against (inconsistent duplicate values) cannot occur.
+
+In short: all tables are in BCNF except `booking_seat`, which is intentionally
+kept at a controlled 2NF/3NF-with-enforced-redundancy design because the integrity
+and simplicity benefits outweigh removing a duplicate column that the database
+already keeps consistent.
 
 ---
 

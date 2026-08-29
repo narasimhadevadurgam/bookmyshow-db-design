@@ -139,7 +139,10 @@ CREATE TABLE booking (
     CONSTRAINT fk_booking_customer
         FOREIGN KEY (customer_id) REFERENCES customer (customer_id),
     CONSTRAINT fk_booking_show
-        FOREIGN KEY (show_id) REFERENCES `show` (show_id)
+        FOREIGN KEY (show_id) REFERENCES `show` (show_id),
+    -- Candidate key referenced by booking_seat so a seat row's show is
+    -- guaranteed to match the booking's show (see booking_seat below).
+    UNIQUE KEY uq_booking_id_show (booking_id, show_id)
 ) ENGINE=InnoDB;
 
 -- ------------------------------------------------------------
@@ -147,9 +150,17 @@ CREATE TABLE booking (
 -- Junction table between booking and seat, scoped to a show.
 --
 -- A given seat can be sold only once per show. The natural key
--- (show_id, seat_id) enforces that. This is the BCNF-clean way to
--- model the many-to-many "a booking has many seats / a seat can be
--- in many (different) bookings over time".
+-- (show_id, seat_id) enforces that.
+--
+-- Integrity: booking_id references booking via the COMPOSITE key
+-- (booking_id, show_id). This guarantees that a booking_seat row's
+-- show_id equals the parent booking's show_id - you cannot attach a
+-- seat from show X to a booking that was made for show Y.
+--
+-- Normalization note: show_id here is intentionally duplicated from
+-- booking (booking_id -> show_id). That is a deliberate, controlled
+-- denormalization so the "one seat per show" rule can be enforced by a
+-- single-table PRIMARY KEY. See DESIGN.md (BCNF section) for the tradeoff.
 -- ------------------------------------------------------------
 CREATE TABLE booking_seat (
     booking_id   INT NOT NULL,
@@ -158,9 +169,7 @@ CREATE TABLE booking_seat (
     price        DECIMAL(8,2) NOT NULL,
     PRIMARY KEY (show_id, seat_id),          -- one seat sold once per show
     CONSTRAINT fk_bseat_booking
-        FOREIGN KEY (booking_id) REFERENCES booking (booking_id),
-    CONSTRAINT fk_bseat_show
-        FOREIGN KEY (show_id) REFERENCES `show` (show_id),
+        FOREIGN KEY (booking_id, show_id) REFERENCES booking (booking_id, show_id),
     CONSTRAINT fk_bseat_seat
         FOREIGN KEY (seat_id) REFERENCES seat (seat_id)
 ) ENGINE=InnoDB;
